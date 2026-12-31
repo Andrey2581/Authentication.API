@@ -23,9 +23,10 @@ public static class ApiDependencyInjectionConfig
 
     public static WebApplication UseApi(this WebApplication app)
     {
-        app.UseExceptionHandler();
+        app.Configuration.RequireSettings("ConnectionStrings:App", "ConnectionStrings:Redis",
+            "Jwt:Issuer", "Jwt:Audience", "Jwt:PrivateKey");
 
-        //app.ApplyMigrations();
+        app.UseExceptionHandler();
 
         if (app.Environment.IsDevelopment())
         {
@@ -47,6 +48,8 @@ public static class ApiDependencyInjectionConfig
 
         // Todo endpoint exige login, exceto os marcados com [AllowAnonymous].
         app.MapControllers().RequireAuthorization();
+
+        app.MapHealthChecks("/health");
 
         return app;
     }

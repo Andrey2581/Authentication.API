@@ -254,6 +254,23 @@ public class AuthenticationTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/users/999999")).StatusCode);
     }
 
+    [Fact]
+    public async Task Role_list_shows_changes_despite_the_cache()
+    {
+        var admin = await Admin();
+        var role = await CreateRole(admin, "products.view");
+        Assert.Contains(await Roles(), r => r.Id == role.Id);
+
+        var name = Unique();
+        await Ok(admin.PutAsJsonAsync($"/api/roles/{role.Id}", new { Name = name, Permissions = new[] { "stock.view" } }));
+
+        var updated = (await Roles()).Single(r => r.Id == role.Id);
+        Assert.Equal(name, updated.Name);
+        Assert.Equal(["stock.view"], updated.Permissions);
+
+        async Task<List<RoleResponse>> Roles() => (await admin.GetFromJsonAsync<List<RoleResponse>>("/api/roles"))!;
+    }
+
     private HttpClient Client(bool handleCookies = true) => api.CreateClient(new WebApplicationFactoryClientOptions
     {
         // O cookie da sessão é Secure: só trafega em https.

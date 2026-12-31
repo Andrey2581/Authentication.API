@@ -35,7 +35,7 @@ public static class JwtAuthenticationConfig
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            // shortcut: limite por IP e por instância; atrás de proxy, configurar ForwardedHeaders.
+            // shortcut: limite por IP e por instância; com mais de uma instância, contar no Redis.
             options.AddPolicy(PasswordRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "",
                 _ => new FixedWindowRateLimiterOptions

@@ -1,6 +1,7 @@
 using Authentication.Api.Configurations.Extensions;
 using Authentication.Api.Configurations.OpenApi;
 using Authentication.Api.Configurations.Security;
+using Microsoft.AspNetCore.HttpOverrides;
 
 namespace Authentication.Api.Configurations;
 
@@ -25,6 +26,9 @@ public static class ApiDependencyInjectionConfig
     {
         app.Configuration.RequireSettings("ConnectionStrings:App", "ConnectionStrings:Redis",
             "Jwt:Issuer", "Jwt:Audience", "Jwt:PrivateKey");
+
+        // O IP real vem do Gateway.API. Só é aceito de proxies confiáveis; por padrão, a própria máquina.
+        app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor });
 
         app.UseExceptionHandler();
 

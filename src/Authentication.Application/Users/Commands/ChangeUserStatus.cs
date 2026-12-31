@@ -1,6 +1,7 @@
 using Authentication.Application.Sessions;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
+using Authentication.Domain.Contracts.Security;
 using Authentication.Domain.Users;
 using FluentResults;
 using MediatR;
@@ -9,7 +10,8 @@ namespace Authentication.Application.Users.Commands;
 
 public record ChangeUserStatusCommand(int Id, bool IsActive, int CurrentUserId) : IGenericCommand;
 
-public class ChangeUserStatusHandler(IRepository<User> repository, SessionService sessions)
+public class ChangeUserStatusHandler(
+    IRepository<User> repository, SessionService sessions, IAccessRevocation access)
     : IRequestHandler<ChangeUserStatusCommand, Result>
 {
     public async Task<Result> Handle(ChangeUserStatusCommand request, CancellationToken cancellationToken)
@@ -28,6 +30,7 @@ public class ChangeUserStatusHandler(IRepository<User> repository, SessionServic
 
         user.ChangeStatus(request.IsActive);
         await repository.SaveChangesAsync(cancellationToken);
+        await access.RevokeAsync(user.Id);
 
         return Result.Ok();
     }

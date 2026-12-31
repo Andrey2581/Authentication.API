@@ -2,11 +2,20 @@ using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
 using Authentication.Domain.Sessions;
 using FluentResults;
+using FluentValidation;
 using MediatR;
 
 namespace Authentication.Application.Sessions.Commands;
 
 public record LogoutCommand(string RefreshToken) : IGenericCommand;
+
+public class LogoutValidator : AbstractValidator<LogoutCommand>
+{
+    public LogoutValidator()
+    {
+        RuleFor(c => c.RefreshToken).NotEmpty();
+    }
+}
 
 public class LogoutHandler(IRepository<RefreshToken> repository, SessionService sessions)
     : IRequestHandler<LogoutCommand, Result>

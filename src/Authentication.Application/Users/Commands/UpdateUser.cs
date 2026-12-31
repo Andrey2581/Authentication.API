@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
+using Authentication.Domain.Contracts.Security;
 using Authentication.Domain.Exceptions;
 using Authentication.Domain.Roles;
 using Authentication.Domain.Users;
@@ -32,7 +33,8 @@ public class UpdateUserValidator : AbstractValidator<UpdateUserCommand>
     }
 }
 
-public class UpdateUserHandler(IGenericRepositoryQuery query, IRepository<User> repository, IRepository<Role> roles)
+public class UpdateUserHandler(
+    IGenericRepositoryQuery query, IRepository<User> repository, IRepository<Role> roles, IAccessRevocation access)
     : IRequestHandler<UpdateUserCommand, Result>
 {
     public async Task<Result> Handle(UpdateUserCommand request, CancellationToken cancellationToken)
@@ -61,6 +63,8 @@ public class UpdateUserHandler(IGenericRepositoryQuery query, IRepository<User> 
         {
             return Result.Fail(UserErrors.DuplicateEmail);
         }
+
+        await access.RevokeAsync(user.Id);
 
         return Result.Ok();
     }

@@ -11,7 +11,7 @@ public static class PersistenceDependencyInjectionConfig
         IConfiguration configuration)
     {
         services.AddData(configuration);
-        services.AddRedisCache();
+        services.AddRedis();
 
         services.AddHealthChecks()
             .AddDbContextCheck<DataContext>()

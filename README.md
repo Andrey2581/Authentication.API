@@ -3,6 +3,8 @@ Authentication Api
 
 Login, usuários, perfis e permissões do e-commerce. As outras APIs conferem os tokens emitidos aqui.
 
+Quem faz login é a [Gateway.API](https://github.com/Andrey2581/Gateway.API), que guarda os tokens: esta API não deve ficar acessível de fora.
+
 ## Como rodar
 
 Requisitos: .NET SDK 11 e o banco e o Redis da [Products.API](https://github.com/Andrey2581/Products.API) no ar (`docker compose up -d` naquela pasta).

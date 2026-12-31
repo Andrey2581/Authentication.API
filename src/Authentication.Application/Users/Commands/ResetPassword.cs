@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Authentication.Application.Sessions;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
+using Authentication.Domain.Contracts.Security;
 using Authentication.Domain.Users;
 using FluentResults;
 using FluentValidation;
@@ -25,7 +26,8 @@ public class ResetPasswordValidator : AbstractValidator<ResetPasswordCommand>
     }
 }
 
-public class ResetPasswordHandler(IRepository<User> repository, IPasswordHasher<User> hasher, SessionService sessions)
+public class ResetPasswordHandler(
+    IRepository<User> repository, IPasswordHasher<User> hasher, SessionService sessions, IAccessRevocation access)
     : IRequestHandler<ResetPasswordCommand, Result>
 {
     public async Task<Result> Handle(ResetPasswordCommand request, CancellationToken cancellationToken)
@@ -37,6 +39,7 @@ public class ResetPasswordHandler(IRepository<User> repository, IPasswordHasher<
         user.SetPasswordHash(hasher.HashPassword(user, request.NewPassword));
         await sessions.RevokeAllAsync(user.Id);
         await repository.SaveChangesAsync(cancellationToken);
+        await access.RevokeAsync(user.Id);
 
         return Result.Ok();
     }

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Authentication.Application.Common;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
 using Authentication.Domain.Exceptions;
@@ -27,7 +28,8 @@ public class UpdateRoleValidator : AbstractValidator<UpdateRoleCommand>
 }
 
 public class UpdateRoleHandler(
-    IGenericRepositoryQuery query, IRepository<Role> repository, IRepository<Permission> permissions)
+    IGenericRepositoryQuery query, IRepository<Role> repository, IRepository<Permission> permissions,
+    CacheInvalidator cache)
     : IRequestHandler<UpdateRoleCommand, Result>
 {
     public async Task<Result> Handle(UpdateRoleCommand request, CancellationToken cancellationToken)
@@ -53,6 +55,8 @@ public class UpdateRoleHandler(
         {
             return Result.Fail(RoleErrors.DuplicateName);
         }
+
+        await cache.InvalidateAsync(RoleResponse.CacheTag);
 
         return Result.Ok();
     }

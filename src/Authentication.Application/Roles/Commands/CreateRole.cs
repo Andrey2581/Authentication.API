@@ -1,3 +1,4 @@
+using Authentication.Application.Common;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
 using Authentication.Domain.Exceptions;
@@ -19,7 +20,8 @@ public class CreateRoleValidator : AbstractValidator<CreateRoleCommand>
     }
 }
 
-public class CreateRoleHandler(IRepository<Role> repository, IRepository<Permission> permissions)
+public class CreateRoleHandler(
+    IRepository<Role> repository, IRepository<Permission> permissions, CacheInvalidator cache)
     : IRequestHandler<CreateRoleCommand, Result<RoleResponse>>
 {
     public async Task<Result<RoleResponse>> Handle(CreateRoleCommand request, CancellationToken cancellationToken)
@@ -40,6 +42,8 @@ public class CreateRoleHandler(IRepository<Role> repository, IRepository<Permiss
         {
             return Result.Fail(RoleErrors.DuplicateName);
         }
+
+        await cache.InvalidateAsync(RoleResponse.CacheTag);
 
         return RoleResponse.Projection.Compile()(role);
     }

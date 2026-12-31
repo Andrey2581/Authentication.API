@@ -2,8 +2,10 @@ using System.Text.Json.Serialization;
 using Authentication.Application.Common;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
+using Authentication.Domain.Contracts.Security;
 using Authentication.Domain.Exceptions;
 using Authentication.Domain.Roles;
+using Authentication.Domain.Users;
 using FluentResults;
 using FluentValidation;
 using MediatR;
@@ -29,7 +31,7 @@ public class UpdateRoleValidator : AbstractValidator<UpdateRoleCommand>
 
 public class UpdateRoleHandler(
     IGenericRepositoryQuery query, IRepository<Role> repository, IRepository<Permission> permissions,
-    CacheInvalidator cache)
+    CacheInvalidator cache, IAccessRevocation access)
     : IRequestHandler<UpdateRoleCommand, Result>
 {
     public async Task<Result> Handle(UpdateRoleCommand request, CancellationToken cancellationToken)
@@ -57,6 +59,11 @@ public class UpdateRoleHandler(
         }
 
         await cache.InvalidateAsync(RoleResponse.CacheTag);
+        // Sem o cancellationToken: a mudança já foi gravada e precisa valer para todos do perfil.
+        await access.RevokeAsync(await query.QueryAsNoTracking<User>()
+            .Where(u => u.Roles.Any(r => r.Id == role.Id))
+            .Select(u => u.Id)
+            .ToArrayAsync(CancellationToken.None));
 
         return Result.Ok();
     }

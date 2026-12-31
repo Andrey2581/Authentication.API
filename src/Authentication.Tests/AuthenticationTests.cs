@@ -2,19 +2,20 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using Authentication.Api.Controllers;
 using Authentication.Application.Common;
 using Authentication.Application.Roles;
+using Authentication.Application.Sessions;
 using Authentication.Application.Users;
 using Authentication.Domain.Roles;
 using Authentication.Domain.Sessions;
 using Authentication.Persistence.Configurations.SqlServer;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using StackExchange.Redis;
+using Role = Authentication.Domain.Roles.Role;
 
 namespace Authentication.Tests;
 
@@ -99,21 +100,16 @@ public class AuthenticationTests(ApiFixture api)
             var response = await Login(Client(), email, password);
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
             Assert.Contains("E-mail ou senha inválidos.", await response.Content.ReadAsStringAsync());
-            Assert.False(response.Headers.Contains("Set-Cookie"));
         }
     }
 
     [Fact]
-    public async Task Refresh_cookie_is_protected_and_token_is_stored_as_hash()
+    public async Task Refresh_token_is_stored_as_hash()
     {
-        var response = await Login(Client(), ApiFixture.AdminEmail, ApiFixture.Password);
+        var session = await Session(ApiFixture.AdminEmail);
 
-        var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"));
-        foreach (var attribute in new[] { "httponly", "secure", "samesite=strict", "path=/api/auth" })
-            Assert.Contains(attribute, cookie, StringComparison.OrdinalIgnoreCase);
-        var value = cookie.Split(';')[0].Split('=')[1];
-        Assert.DoesNotContain(value, await response.Content.ReadAsStringAsync());
-        await WithDatabase(async db => Assert.False(await db.Set<RefreshToken>().AnyAsync(t => t.TokenHash == value)));
+        await WithDatabase(async db =>
+            Assert.False(await db.Set<RefreshToken>().AnyAsync(t => t.TokenHash == session.RefreshToken)));
     }
 
     [Fact]
@@ -121,61 +117,92 @@ public class AuthenticationTests(ApiFixture api)
     {
         var admin = await Admin();
         var role = await CreateRole(admin, "products.view");
-        var client = await LoggedIn((await CreateUser(admin, role.Id)).Email);
+        var session = await Session((await CreateUser(admin, role.Id)).Email);
         await Ok(admin.PutAsJsonAsync($"/api/roles/{role.Id}", new { role.Name, Permissions = new[] { "stock.view" } }));
 
-        await Authenticate(client, await client.PostAsync("/api/auth/refresh", null));
-        Assert.Equal(["stock.view"], Permissions(Read(client)));
+        var renewed = await Read(Refresh(session.RefreshToken));
 
-        await Ok(client.PostAsync("/api/auth/refresh", null));
+        Assert.Equal(["stock.view"], Permissions(new JsonWebToken(renewed.AccessToken)));
+        await Ok(Refresh(renewed.RefreshToken));
     }
 
     [Fact]
     public async Task Reused_token_ends_every_session_only_after_the_tolerance()
     {
         var user = await CreateUser(await Admin());
-        var client = Client();
-        var stolen = Cookie(await Login(client, user.Email, ApiFixture.Password));
-        await Ok(client.PostAsync("/api/auth/refresh", null));
+        var stolen = (await Session(user.Email)).RefreshToken;
+        var current = await Read(Refresh(stolen));
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshWith(stolen)).StatusCode);
-        await Ok(client.PostAsync("/api/auth/refresh", null));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(stolen)).StatusCode);
+        current = await Read(Refresh(current.RefreshToken));
 
         await WithDatabase(db => db.Set<RefreshToken>().Where(t => t.UserId == user.Id && t.RevokedAt != null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshWith(stolen)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/auth/refresh", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(stolen)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(current.RefreshToken)).StatusCode);
     }
 
     [Fact]
-    public async Task Expired_or_missing_refresh_token_returns_401()
+    public async Task Expired_unknown_or_missing_refresh_token_is_rejected()
     {
         var user = await CreateUser(await Admin());
-        var client = await LoggedIn(user.Email);
+        var session = await Session(user.Email);
         await WithDatabase(db => db.Set<RefreshToken>().Where(t => t.UserId == user.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/auth/refresh", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsync("/api/auth/refresh", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(session.RefreshToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh("desconhecido")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Refresh("")).StatusCode);
     }
 
     [Fact]
-    public async Task Logout_deactivation_and_password_reset_end_the_session()
+    public async Task Logout_deactivation_and_password_change_end_the_session()
     {
         var admin = await Admin();
 
-        await AssertEndsSession((_, client, _) => client.PostAsync("/api/auth/logout", null));
-        await AssertEndsSession((id, _, _) => admin.PatchAsync($"/api/users/{id}/deactivate", null));
-        await AssertEndsSession((id, _, _) =>
+        await AssertEndsSession((_, session) => Client().PostAsJsonAsync("/api/auth/logout", new { session.RefreshToken }));
+        await AssertEndsSession((id, _) => admin.PatchAsync($"/api/users/{id}/deactivate", null));
+        await AssertEndsSession((id, _) =>
             admin.PutAsJsonAsync($"/api/users/{id}/password", new { NewPassword = "outra-senha" }));
 
-        async Task AssertEndsSession(Func<int, HttpClient, string, Task<HttpResponseMessage>> action)
+        async Task AssertEndsSession(Func<int, SessionResponse, Task<HttpResponseMessage>> action)
         {
             var user = await CreateUser(admin);
-            var client = Client();
-            var cookie = Cookie(await Login(client, user.Email, ApiFixture.Password));
-            await Ok(action(user.Id, client, cookie));
-            Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshWith(cookie)).StatusCode);
+            var session = await Session(user.Email);
+            await Ok(action(user.Id, session));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(session.RefreshToken)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Changes_in_access_mark_the_issued_tokens_as_revoked()
+    {
+        var admin = await Admin();
+        var role = await CreateRole(admin, "products.view");
+        var redis = api.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+
+        await AssertMarks((user, _) => admin.PatchAsync($"/api/users/{user.Id}/deactivate", null));
+        await AssertMarks((user, _) =>
+            admin.PutAsJsonAsync($"/api/users/{user.Id}/password", new { NewPassword = "outra-senha" }));
+        await AssertMarks((user, _) =>
+            admin.PutAsJsonAsync($"/api/users/{user.Id}", new { user.Name, user.Email, RoleIds = Array.Empty<int>() }));
+        await AssertMarks((_, _) =>
+            admin.PutAsJsonAsync($"/api/roles/{role.Id}", new { role.Name, Permissions = Array.Empty<string>() }));
+        await AssertMarks((_, client) => client.PutAsJsonAsync("/api/auth/password",
+            new { CurrentPassword = ApiFixture.Password, NewPassword = "nova-senha" }));
+
+        async Task AssertMarks(Func<UserResponse, HttpClient, Task<HttpResponseMessage>> action)
+        {
+            var user = await CreateUser(admin, role.Id);
+            var client = await LoggedIn(user.Email);
+            var issuedAt = Read(client).IssuedAt;
+            Assert.False(await redis.KeyExistsAsync($"revoked:{user.Id}"));
+
+            await Ok(action(user, client));
+
+            var revokedAt = DateTimeOffset.FromUnixTimeSeconds((long)await redis.StringGetAsync($"revoked:{user.Id}"));
+            Assert.True(revokedAt >= issuedAt);
+            Assert.True(await redis.KeyTimeToLiveAsync($"revoked:{user.Id}") > TimeSpan.FromMinutes(15));
         }
     }
 
@@ -197,7 +224,7 @@ public class AuthenticationTests(ApiFixture api)
     public async Task Login_attempts_are_limited()
     {
         await using var limited = api.WithWebHostBuilder(b => b.UseSetting("LoginAttemptsPerMinute", "2"));
-        var client = limited.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var client = limited.CreateClient();
 
         for (var i = 0; i < 2; i++)
             Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, "x@example.com", "errada")).StatusCode);
@@ -271,40 +298,28 @@ public class AuthenticationTests(ApiFixture api)
         async Task<List<RoleResponse>> Roles() => (await admin.GetFromJsonAsync<List<RoleResponse>>("/api/roles"))!;
     }
 
-    private HttpClient Client(bool handleCookies = true) => api.CreateClient(new WebApplicationFactoryClientOptions
-    {
-        // O cookie da sessão é Secure: só trafega em https.
-        BaseAddress = new Uri("https://localhost"),
-        HandleCookies = handleCookies
-    });
+    private HttpClient Client() => api.CreateClient();
 
     private Task<HttpClient> Admin() => LoggedIn(ApiFixture.AdminEmail);
 
     private async Task<HttpClient> LoggedIn(string email)
     {
         var client = Client();
-        await Authenticate(client, await Login(client, email, ApiFixture.Password));
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", (await Session(email)).AccessToken);
         return client;
     }
 
-    private static async Task Authenticate(HttpClient client, HttpResponseMessage response)
-    {
-        var session = await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<AccessTokenResponse>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session!.AccessToken);
-    }
+    private Task<SessionResponse> Session(string email) => Read(Login(Client(), email, ApiFixture.Password));
+
+    private static async Task<SessionResponse> Read(Task<HttpResponseMessage> response) =>
+        (await (await response).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<SessionResponse>())!;
+
+    private Task<HttpResponseMessage> Refresh(string refreshToken) =>
+        Client().PostAsJsonAsync("/api/auth/refresh", new { RefreshToken = refreshToken });
 
     private static Task<HttpResponseMessage> Login(HttpClient client, string email, string password) =>
         client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = password });
-
-    private static string Cookie(HttpResponseMessage response) =>
-        response.EnsureSuccessStatusCode().Headers.GetValues("Set-Cookie").Single().Split(';')[0];
-
-    private Task<HttpResponseMessage> RefreshWith(string cookie)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
-        request.Headers.Add("Cookie", cookie);
-        return Client(handleCookies: false).SendAsync(request);
-    }
 
     private static JsonWebToken Read(HttpClient client) =>
         new(client.DefaultRequestHeaders.Authorization!.Parameter);

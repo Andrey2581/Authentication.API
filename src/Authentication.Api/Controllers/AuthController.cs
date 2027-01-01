@@ -2,6 +2,7 @@ using Authentication.Api.Configurations.Security;
 using Authentication.Application.Sessions;
 using Authentication.Application.Sessions.Commands;
 using Authentication.Application.Users.Commands;
+using Authentication.Domain.AccessLogs;
 using Authentication.Domain.Contracts.Mediator;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,6 +13,12 @@ namespace Authentication.Api.Controllers;
 // Login, refresh e logout são chamados só pelo Gateway.API, que guarda os tokens: eles nunca chegam ao navegador.
 public class AuthController(IMediatorHandler mediator) : AuthenticationBaseController
 {
+    private AccessOrigin Origin => new(
+        HttpContext.Connection.RemoteIpAddress is { IsIPv4MappedToIPv6: true } ip
+            ? ip.MapToIPv4().ToString()
+            : HttpContext.Connection.RemoteIpAddress?.ToString(),
+        Request.Headers.UserAgent.ToString());
+
     [HttpPost("login")]
     [AllowAnonymous]
     [EnableRateLimiting(JwtAuthenticationConfig.PasswordRateLimit)]
@@ -21,7 +28,7 @@ public class AuthController(IMediatorHandler mediator) : AuthenticationBaseContr
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login(LoginCommand command, CancellationToken cancellationToken)
     {
-        return Respond(await mediator.SendCommand(command, cancellationToken));
+        return Respond(await mediator.SendCommand(command with { Origin = Origin }, cancellationToken));
     }
 
     [HttpPost("refresh")]
@@ -40,7 +47,7 @@ public class AuthController(IMediatorHandler mediator) : AuthenticationBaseContr
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Logout(LogoutCommand command, CancellationToken cancellationToken)
     {
-        return Respond(await mediator.SendCommand(command, cancellationToken));
+        return Respond(await mediator.SendCommand(command with { Origin = Origin }, cancellationToken));
     }
 
     [HttpPut("password")]

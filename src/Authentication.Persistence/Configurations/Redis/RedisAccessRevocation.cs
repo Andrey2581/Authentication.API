@@ -20,7 +20,7 @@ public class RedisAccessRevocation(IConnectionMultiplexer redis, ILogger<RedisAc
             await Task.WhenAll(userIds.Select(id =>
                 redis.GetDatabase().StringSetAsync($"revoked:{id}", now, Lifetime)));
         }
-        catch (RedisException exception)
+        catch (Exception exception) when (exception is RedisException or TimeoutException)
         {
             // A mudança já está no banco: o token antigo ainda vale, mas não poderá ser renovado.
             logger.LogError(exception, "Tokens dos usuários {UserIds} não foram invalidados", userIds);

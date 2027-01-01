@@ -27,7 +27,8 @@ public class ResetPasswordValidator : AbstractValidator<ResetPasswordCommand>
 }
 
 public class ResetPasswordHandler(
-    IRepository<User> repository, IPasswordHasher<User> hasher, SessionService sessions, IAccessRevocation access)
+    IRepository<User> repository, IPasswordHasher<User> hasher, SessionService sessions, IAccessRevocation access,
+    ILoginAttempts attempts)
     : IRequestHandler<ResetPasswordCommand, Result>
 {
     public async Task<Result> Handle(ResetPasswordCommand request, CancellationToken cancellationToken)
@@ -40,6 +41,8 @@ public class ResetPasswordHandler(
         await sessions.RevokeAllAsync(user.Id);
         await repository.SaveChangesAsync(cancellationToken);
         await access.RevokeAsync(user.Id);
+        // Quem errou a senha até bloquear a conta já pode usar a nova.
+        await attempts.ClearAsync(user.Id);
 
         return Result.Ok();
     }

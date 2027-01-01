@@ -31,6 +31,14 @@ Requisitos: .NET SDK 11 e o banco e o Redis da [Products.API](https://github.com
 5. Confie no certificado local (só na primeira vez): `dotnet dev-certs https --trust`
 6. Rode a API: `dotnet run --project src/Authentication.Api --launch-profile https` e abra https://localhost:7060/swagger
 
+## Controle de acesso
+
+- **Registro de acessos:** cada entrada, saída e tentativa de entrar grava data, IP e navegador. Só o administrador vê, em `GET /api/access-logs`. Se o e-mail não tem conta, o texto digitado não é guardado.
+- **Bloqueio:** na 10ª senha errada seguida a conta fica 15 minutos sem entrar, nem com a senha certa. A resposta continua sendo "E-mail ou senha inválidos". Redefinir a senha libera antes.
+- **Limpeza:** ao iniciar e uma vez por dia, apaga registros de acesso com mais de 6 meses e sessões vencidas. Ao mudar o que é guardado ou o prazo, atualize a página de privacidade da [Ecommerce.UI](https://github.com/Andrey2581/Ecommerce.UI).
+
+## Saúde e testes
+
 `GET /health` responde `Healthy`, `Degraded` (sem o Redis: funciona, mas sem cache) ou `Unhealthy` (sem o banco).
 
 Testes: `dotnet test` (o Docker precisa estar aberto; os testes usam um SQL Server e um Redis descartáveis)

@@ -46,7 +46,6 @@ public class SessionService(
             SigningCredentials = new SigningCredentials(jwt.SigningKey, SecurityAlgorithms.EcdsaSha256)
         });
 
-        // shortcut: tokens expirados ficam na tabela; criar uma limpeza periódica quando o volume incomodar.
         var refreshToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         await refreshTokens.AddAsync(new RefreshToken(user.Id, Hash(refreshToken), now + RefreshTokenLifetime));
 

@@ -39,5 +39,6 @@ public static class RedisConfig
         });
 
         services.AddSingleton<IAccessRevocation, RedisAccessRevocation>();
+        services.AddSingleton<ILoginAttempts, RedisLoginAttempts>();
     }
 }

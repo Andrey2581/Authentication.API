@@ -16,7 +16,7 @@ partial class DataContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229232856_InitialCreate";
+    public override string LastMigrationId => "20270101155746_AddAccessLogs";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,40 @@ partial class DataContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("Authentication.Domain.AccessLogs.AccessLog", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Event")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<string>("IpAddress")
+                    .HasMaxLength(45)
+                    .HasColumnType("nvarchar(45)");
+
+                b.Property<string>("UserAgent")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("AccessLogs");
+            });
 
         modelBuilder.Entity("Authentication.Domain.Roles.Permission", b =>
             {
@@ -218,6 +252,16 @@ partial class DataContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("UserRoles");
+            });
+
+        modelBuilder.Entity("Authentication.Domain.AccessLogs.AccessLog", b =>
+            {
+                b.HasOne("Authentication.Domain.Users.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("Authentication.Domain.Sessions.RefreshToken", b =>

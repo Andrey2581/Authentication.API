@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
 using Authentication.Application.Users;
+using Authentication.Domain.AccessLogs;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
+using Authentication.Domain.Contracts.Security;
 using Authentication.Domain.Users;
 using FluentResults;
 using FluentValidation;
@@ -10,7 +13,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Authentication.Application.Sessions.Commands;
 
-public record LoginCommand(string Email, string Password) : IGenericCommand<SessionResponse>;
+public record LoginCommand(string Email, string Password) : IGenericCommand<SessionResponse>
+{
+    // Vem da conexão, não do corpo da requisição.
+    [JsonIgnore]
+    public AccessOrigin Origin { get; init; } = new();
+}
 
 public class LoginValidator : AbstractValidator<LoginCommand>
 {
@@ -22,7 +30,8 @@ public class LoginValidator : AbstractValidator<LoginCommand>
 }
 
 public class LoginHandler(
-    IGenericRepositoryQuery query, IRepository<User> repository, IPasswordHasher<User> hasher, SessionService sessions)
+    IGenericRepositoryQuery query, IRepository<AccessLog> accessLogs, IPasswordHasher<User> hasher,
+    SessionService sessions, ILoginAttempts attempts)
     : IRequestHandler<LoginCommand, Result<SessionResponse>>
 {
     private static readonly string UnknownUserHash =
@@ -36,11 +45,23 @@ public class LoginHandler(
 
         // Confere uma senha mesmo sem usuário, para o tempo de resposta não revelar quais e-mails existem.
         var verification = hasher.VerifyHashedPassword(user!, user?.PasswordHash ?? UnknownUserHash, request.Password);
-        if (user is not { IsActive: true } || verification == PasswordVerificationResult.Failed)
+        // Pelo mesmo motivo, conta a tentativa também quando o e-mail não existe (usuário 0).
+        var attempt = await attempts.RegisterAsync(user?.Id ?? 0);
+
+        if (user is not { IsActive: true } || verification == PasswordVerificationResult.Failed || attempt.IsBlocked)
+        {
+            var blocked = user is not null && (attempt.IsBlocked || attempt.IsLast);
+            await accessLogs.AddAsync(
+                new AccessLog(blocked ? AccessEvent.Blocked : AccessEvent.Failed, user?.Id, request.Origin));
+            await accessLogs.SaveChangesAsync(cancellationToken);
+
             return Result.Fail(SessionErrors.InvalidCredentials);
+        }
 
         var session = await sessions.CreateAsync(user, cancellationToken);
-        await repository.SaveChangesAsync(cancellationToken);
+        await accessLogs.AddAsync(new AccessLog(AccessEvent.Login, user.Id, request.Origin));
+        await accessLogs.SaveChangesAsync(cancellationToken);
+        await attempts.ClearAsync(user.Id);
 
         return session;
     }

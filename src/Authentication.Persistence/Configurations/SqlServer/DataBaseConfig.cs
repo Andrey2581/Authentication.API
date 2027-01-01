@@ -28,5 +28,6 @@ public static class DataBaseConfig
         services.AddScoped<IGenericRepositoryQuery, GenericRepositoryQuery>();
         services.AddScoped(typeof(IRepository<>), typeof(DataRepository<>));
 
+        services.AddHostedService<DataRetentionService>();
     }
 }

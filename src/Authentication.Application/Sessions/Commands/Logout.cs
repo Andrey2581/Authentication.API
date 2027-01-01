@@ -1,13 +1,19 @@
+using System.Text.Json.Serialization;
+using Authentication.Domain.AccessLogs;
 using Authentication.Domain.Contracts.Command;
 using Authentication.Domain.Contracts.Repositories;
-using Authentication.Domain.Sessions;
 using FluentResults;
 using FluentValidation;
 using MediatR;
 
 namespace Authentication.Application.Sessions.Commands;
 
-public record LogoutCommand(string RefreshToken) : IGenericCommand;
+public record LogoutCommand(string RefreshToken) : IGenericCommand
+{
+    // Vem da conexão, não do corpo da requisição.
+    [JsonIgnore]
+    public AccessOrigin Origin { get; init; } = new();
+}
 
 public class LogoutValidator : AbstractValidator<LogoutCommand>
 {
@@ -17,16 +23,17 @@ public class LogoutValidator : AbstractValidator<LogoutCommand>
     }
 }
 
-public class LogoutHandler(IRepository<RefreshToken> repository, SessionService sessions)
+public class LogoutHandler(IRepository<AccessLog> accessLogs, SessionService sessions)
     : IRequestHandler<LogoutCommand, Result>
 {
     public async Task<Result> Handle(LogoutCommand request, CancellationToken cancellationToken)
     {
         var token = await sessions.FindAsync(request.RefreshToken);
-        if (token is not null)
+        if (token is { RevokedAt: null })
         {
             token.Revoke();
-            await repository.SaveChangesAsync(cancellationToken);
+            await accessLogs.AddAsync(new AccessLog(AccessEvent.Logout, token.UserId, request.Origin));
+            await accessLogs.SaveChangesAsync(cancellationToken);
         }
 
         return Result.Ok();
